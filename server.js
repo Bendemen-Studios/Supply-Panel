@@ -379,7 +379,7 @@ function loadMailOrder(orderId) {
 function testMailOrder() {
   return {id:"test",number:"TEST-001",total:"19.95",currency:"EUR",line_items:[{name:"Voorbeeldproduct",quantity:2}]};
 }
-async function sendLoggedMail({type,to,orderId=null,daysBefore=null,orderDate=null,isTest=false,parentLogId=null}) {
+async function sendLoggedMail({type,to,orderId=null,daysBefore=null,orderDate=null,isTest=false,parentLogId=null,retryOfLogId=null}) {
   if(!MAIL_TYPES.has(type))throw new Error("Onbekend e-mailtype.");
   const recipient=String(to||"").trim();
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient))throw new Error("Vul een geldig e-mailadres in.");
@@ -392,6 +392,19 @@ async function sendLoggedMail({type,to,orderId=null,daysBefore=null,orderDate=nu
     "INSERT INTO mail_logs (email_type,order_id,recipient,subject,status,is_test,days_before,order_date,parent_log_id) VALUES (?,?,?,?,'sending',?,?,?,?)"
   ).run(type,isTest?null:orderId,recipient,subject,isTest?1:0,effectiveDays,scheduledDate,parentLogId);
   const logId=Number(inserted.lastInsertRowid);
+  const retryDelay=10*60*1000;
+  function failed(error,smtpResponse=null) {
+    const message=String(error&&error.message||error).slice(0,1500);
+    db.prepare("UPDATE mail_logs SET status='failed',smtp_response=?,error=? WHERE id=?")
+      .run(smtpResponse,message,logId);
+    if(retryOfLogId) {
+      db.prepare("UPDATE mail_logs SET retry_count=retry_count+1,next_retry_at=?,error=? WHERE id=? AND status='failed'")
+        .run(Date.now()+retryDelay,message,retryOfLogId);
+    } else if(!isTest) {
+      db.prepare("UPDATE mail_logs SET next_retry_at=? WHERE id=?").run(Date.now()+retryDelay,logId);
+    }
+    return {success:false,logId,error:message};
+  }
   try {
     let result;
     let invoiceAttachment = null;
@@ -412,21 +425,67 @@ async function sendLoggedMail({type,to,orderId=null,daysBefore=null,orderDate=nu
     const deliveredToSmtp=acceptedRecipient && !rejected.some(address=>address.toLowerCase()===recipient.toLowerCase());
     if(!deliveredToSmtp) {
       const rejection=rejected.length?"Ontvanger geweigerd door SMTP: "+rejected.join(", "):"SMTP heeft geen geaccepteerde ontvanger teruggegeven.";
-      db.prepare("UPDATE mail_logs SET status='failed',smtp_response=?,error=? WHERE id=?").run(smtpResponse,rejection,logId);
+      failed(rejection,smtpResponse);
       console.error("SMTP heeft ontvanger niet geaccepteerd ("+type+") naar "+recipient+":",smtpResponse,rejection);
       return {success:false,logId,error:rejection};
     }
     db.prepare("UPDATE mail_logs SET status='sent',sent_at=CURRENT_TIMESTAMP,message_id=?,smtp_response=?,error=NULL WHERE id=?")
       .run(result&&result.messageId?String(result.messageId).slice(0,500):null,smtpResponse,logId);
+    if(retryOfLogId) db.prepare("UPDATE mail_logs SET status='sent',sent_at=CURRENT_TIMESTAMP,next_retry_at=NULL,error=NULL WHERE id=?").run(retryOfLogId);
     console.log("SMTP heeft e-mail geaccepteerd:",JSON.stringify({type,recipient,messageId:result&&result.messageId||null,response:smtpResponse,accepted,rejected,envelope:result&&result.envelope||null}));
     return {success:true,logId};
   } catch(error) {
-    db.prepare("UPDATE mail_logs SET status='failed',error=? WHERE id=?")
-      .run(String(error.message||error).slice(0,1500),logId);
+    const failure=failed(error);
     console.error("E-mail verzending mislukt ("+type+") naar "+recipient+":",error.message);
-    return {success:false,logId,error:String(error.message||error)};
+    return failure;
   }
 }
+let mailRetryRunning=false;
+async function processFailedMailRetries() {
+  if(mailRetryRunning)return;
+  mailRetryRunning=true;
+  try {
+    const due=db.prepare("SELECT * FROM mail_logs WHERE status='failed' AND is_test=0 AND next_retry_at IS NOT NULL AND next_retry_at<=? ORDER BY next_retry_at,id LIMIT 25").all(Date.now());
+    for(const log of due) {
+      const claimed=db.prepare("UPDATE mail_logs SET next_retry_at=? WHERE id=? AND status='failed' AND next_retry_at<=?")
+        .run(Date.now()+10*60*1000,log.id,Date.now());
+      if(!claimed.changes)continue;
+      try {
+        if(log.email_type!=="new_order") {
+          const order=db.prepare("SELECT wc_order_id,wc_status,status FROM orders WHERE id=?").get(log.order_id);
+          if(!order) {
+            db.prepare("UPDATE mail_logs SET status='skipped',next_retry_at=NULL,error=? WHERE id=?").run("Bestelling bestaat niet meer; automatische retry gestopt.",log.id);
+            continue;
+          }
+          const terminal=new Set(["processing","completed","paid","betaald","refunded","cancelled","canceled"]);
+          let liveStatus=String(order.wc_status||"").toLowerCase();
+          let paidDate="";
+          if(order.wc_order_id) {
+            const live=await woo.getOrder(order.wc_order_id);
+            liveStatus=String(live.status||"").toLowerCase();
+            paidDate=String(live.date_paid||"");
+            db.prepare("UPDATE orders SET wc_status=? WHERE id=?").run(liveStatus,log.order_id);
+          }
+          if(terminal.has(liveStatus)||terminal.has(String(order.status||"").toLowerCase())||paidDate) {
+            db.prepare("UPDATE mail_logs SET status='skipped',next_retry_at=NULL,error=? WHERE id=?").run("Automatische retry gestopt: bestelling is betaald of afgesloten.",log.id);
+            continue;
+          }
+        }
+        const result=await sendLoggedMail({
+          type:log.email_type,to:log.recipient,orderId:log.order_id,
+          daysBefore:log.days_before,orderDate:log.order_date,
+          parentLogId:log.id,retryOfLogId:log.id
+        });
+        if(!result.success) console.warn("Mail retry mislukt; volgende poging over 10 minuten (log "+log.id+").");
+      } catch(error) {
+        db.prepare("UPDATE mail_logs SET retry_count=retry_count+1,next_retry_at=?,error=? WHERE id=? AND status='failed'")
+          .run(Date.now()+10*60*1000,String(error.message||error).slice(0,1500),log.id);
+        console.error("Automatische mail retry mislukt voor log "+log.id+":",error.message);
+      }
+    }
+  } finally {mailRetryRunning=false;}
+}
+
 async function sendOrderCreatedEmail(orderId) {
   const order=loadMailOrder(orderId);
   if(!order)return {success:false,error:"Bestelling niet gevonden."};
@@ -1522,6 +1581,8 @@ async function processRecurringOrders(){
 }
 setTimeout(()=>processRecurringOrders().catch(err=>console.error("Recurring scheduler:",err.message)),5000);
 setInterval(()=>processRecurringOrders().catch(err=>console.error("Recurring scheduler:",err.message)),60000).unref();
+setTimeout(()=>processFailedMailRetries().catch(err=>console.error("Mail retry scheduler:",err.message)),10000).unref();
+setInterval(()=>processFailedMailRetries().catch(err=>console.error("Mail retry scheduler:",err.message)),60000).unref();
 setTimeout(()=>syncDeletedWooOrders(),15000).unref();
 setInterval(()=>syncDeletedWooOrders(),900000).unref();
 setTimeout(()=>syncWooCustomerBilling(),20000).unref();
