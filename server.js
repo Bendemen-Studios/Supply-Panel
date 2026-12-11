@@ -372,7 +372,8 @@ function loadMailOrder(orderId) {
     currency:row.currency||"EUR",
     line_items:items,
     email:row.customer_email,
-    wc_status:row.wc_status
+    wc_status:row.wc_status,
+    wc_order_id:row.wc_order_id
   };
 }
 function testMailOrder() {
@@ -393,10 +394,16 @@ async function sendLoggedMail({type,to,orderId=null,daysBefore=null,orderDate=nu
   const logId=Number(inserted.lastInsertRowid);
   try {
     let result;
+    let invoiceAttachment = null;
+    if(!isTest) {
+      if(!order.wc_order_id) throw new Error("WooCommerce-bestelling is nog niet gekoppeld; factuur kan nog niet worden toegevoegd.");
+      const invoicePdf = await woo.getInvoicePdf(order.wc_order_id);
+      invoiceAttachment = { filename: invoicePdf.filename || ("factuur-" + order.number + ".pdf"), content: invoicePdf, contentType: "application/pdf" };
+    }
     if(type==="new_order") {
-      result=await sendAutomatedOrderEmail({to:recipient,order,isTest});
+      result=await sendAutomatedOrderEmail({to:recipient,order,isTest,invoiceAttachment});
     } else {
-      result=await sendScheduledOrderReminder({to:recipient,order,daysBefore:effectiveDays,orderDate:scheduledDate,isTest});
+      result=await sendScheduledOrderReminder({to:recipient,order,daysBefore:effectiveDays,orderDate:scheduledDate,isTest,invoiceAttachment});
     }
     const accepted=Array.isArray(result&&result.accepted)?result.accepted.map(String):[];
     const rejected=Array.isArray(result&&result.rejected)?result.rejected.map(String):[];
