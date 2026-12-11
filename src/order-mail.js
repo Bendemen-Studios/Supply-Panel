@@ -138,9 +138,9 @@ function mailHeaders() {
   return REPLY_TO ? { replyTo: REPLY_TO } : {};
 }
 
-async function sendAutomatedOrderEmail({ to, order, isTest = false }) {
+async function sendAutomatedOrderEmail({ to, order, isTest = false, invoiceAttachment = null }) {
   const url = orderUrl(order, isTest);
-  const attachments = imageAttachments();
+  const attachments = [...imageAttachments(), ...(invoiceAttachment ? [invoiceAttachment] : [])];
   const number = order.number || order.id;
   const total = order.total
     ? new Intl.NumberFormat("nl-NL", { style: "currency", currency: order.currency || "EUR" }).format(Number(order.total))
@@ -199,7 +199,7 @@ async function sendAutomatedOrderEmail({ to, order, isTest = false }) {
   });
 }
 
-async function sendScheduledOrderReminder({ to, order, daysBefore, orderDate, isTest = false }) {
+async function sendScheduledOrderReminder({ to, order, daysBefore, orderDate, isTest = false, invoiceAttachment = null }) {
   const url = orderUrl(order, isTest);
   const date = new Intl.DateTimeFormat("nl-NL", {
     dateStyle: "long",
@@ -217,7 +217,7 @@ async function sendScheduledOrderReminder({ to, order, daysBefore, orderDate, is
     headers: { "X-Mailer": "Bendemen Supply Panel" },
     subject: subject + (isTest ? " (test)" : ""),
     text,
-    attachments: imageAttachments(),
+    attachments: [...imageAttachments(), ...(invoiceAttachment ? [invoiceAttachment] : [])],
     html: emailLayout(`<p>Dit is een herinnering voor je geplande bestelling.</p><p>De bestelling staat gepland op <strong>${date}</strong> (over ${daysBefore} dagen).</p><p><a href="${url}" style="display:inline-block;padding:12px 18px;background:#20242a;color:#ffffff;text-decoration:none;border-radius:4px;">Bekijk je bestelling in het Bendemen Supply Panel</a></p><p>Heb je vragen? Neem dan contact met ons op.</p>`)
   });
 }
