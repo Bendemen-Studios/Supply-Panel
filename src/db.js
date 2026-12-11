@@ -194,6 +194,8 @@ addColumn("users", "billing_state", "TEXT");
 addColumn("users", "billing_country", "TEXT NOT NULL DEFAULT 'NL'");
 addColumn("users", "billing_phone", "TEXT");
 addColumn("mail_logs", "smtp_response", "TEXT");
+addColumn("mail_logs", "retry_count", "INTEGER NOT NULL DEFAULT 0");
+addColumn("mail_logs", "next_retry_at", "INTEGER");
 db.exec("UPDATE users SET active=0 WHERE role='customer' AND wc_customer_id IS NULL");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_wc_customer ON users(wc_customer_id) WHERE wc_customer_id IS NOT NULL");
 addColumn("orders", "workflow_status", "TEXT DEFAULT 'started'");
