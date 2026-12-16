@@ -95,16 +95,16 @@ function directPayUrl(order, isTest) {
 }
 function actionButtons(url,payUrl) {
   const button = (href,label,color) => '<a href="' + escapeHtml(href) + '" style="display:inline-block;margin:4px;padding:12px 18px;background:'+color+';color:#ffffff;text-decoration:none;border-radius:5px;font-weight:bold;">'+label+'</a>';
-  return '<p style="margin:22px 0;text-align:center;">'+button(url,"Bekijk bestelling","#20242a")+(payUrl?button(payUrl,"Betaal direct","#285a38"):"")+'</p>';
+  return '<p style="margin:22px 0;text-align:center;">'+button(url,"Bekijk bestelling","#20242a")+(payUrl?button(payUrl,"Betaal direct","#c3110c"):"")+'</p>';
 }
 function emailLayout(content, includeImages = true) {
   return `<!doctype html>
 <html lang="nl">
   <body style="margin:0;padding:24px 12px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#20242a;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#ffffff;border-collapse:collapse;">
-      ${includeImages ? '<tr><td style="padding:0;"><img src="cid:bendemen-mail-header" width="500" alt="Bendemen Studios" style="display:block;width:100%;max-width:500px;height:auto;border:0;margin:0 auto;"></td></tr>' : ''}
+      ${includeImages ? '<tr><td style="padding:0;"><img src="cid:bendemen-mail-header" width="600" alt="Bendemen Studios" style="display:block;width:100%;max-width:600px;height:auto;border:0;margin:0;"></td></tr>' : ''}
       <tr><td style="padding:28px 30px;line-height:1.6;font-size:15px;">${content}</td></tr>
-      ${includeImages ? '<tr><td style="padding:0;"><img src="cid:bendemen-mail-footer" width="500" alt="Bendemen Studios" style="display:block;width:100%;max-width:500px;height:auto;border:0;margin:0 auto;"></td></tr>' : ''}
+      ${includeImages ? '<tr><td style="padding:0;"><img src="cid:bendemen-mail-footer" width="600" alt="Bendemen Studios" style="display:block;width:100%;max-width:600px;height:auto;border:0;margin:0;"></td></tr>' : ''}
     </table>
   </body>
 </html>`;
