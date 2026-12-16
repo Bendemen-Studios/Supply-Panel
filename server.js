@@ -1077,13 +1077,15 @@ app.get("/admin/orders",requireAuth,requireAdmin,(req,res)=>{
  (SELECT group_concat(oi.quantity || '× ' || oi.product_name, ', ') FROM order_items oi WHERE oi.order_id=o.id) summary
  FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN recurring_orders r ON r.id=o.recurring_order_id ORDER BY o.id DESC LIMIT 500`).all();
  const body = '<a class="back" href="/admin">← Beheer</a><div class="page-title"><div class="eyebrow">BEHEER</div><h1>Orderoverzicht</h1><p>Lokale bestellingen en hun WooCommerce-koppeling.</p><div class="row-actions"><a class="primary" href="/admin/orders/new">＋ Supply order aanmaken</a></div></div>'
+  +(req.query.status_saved?'<div class="success">Bestelstatus opgeslagen en gesynchroniseerd met WooCommerce.</div>':'')
+  +(req.query.status_error?'<div class="alert">Bestelstatus wijzigen mislukt. Controleer de WooCommerce-koppeling.</div>':'')
   +(req.query.mail_resent?'<div class="success">Bestellingsmail door de SMTP-server geaccepteerd.</div>':'')
   +(req.query.mail_failed?'<div class="alert">Verzenden mislukt: '+esc(req.query.mail_error||"Controleer Mail logs voor de foutmelding.")+'</div>':'')
   +'<form method="post" action="/admin/orders/refresh" class="row-actions"><button class="primary">Nu synchroniseren ↻</button><span class="hint">Controleert verwijderde orders en haalt ordergegevens opnieuw op.</span></form>'
   +(req.query.order_created?'<div class="'+(req.query.woo_sync==="ok"?"success":"alert")+'">Bestelling '+esc(req.query.order_number||"")+' aangemaakt en '+(req.query.woo_sync==="ok"?"direct met WooCommerce gesynchroniseerd.":"lokaal opgeslagen. WooCommerce-sync is niet gelukt; de automatische synchronisatie probeert het opnieuw.")+'</div>':'')
   +(req.query.refresh_checked!==undefined?'<div class="alert">Synchronisatie klaar: '+esc(req.query.refresh_checked)+' gecontroleerd, '+esc(req.query.created||req.query.refresh_created||0)+' nieuw aangemaakt in WooCommerce, '+esc(req.query.refresh_updated)+' bijgewerkt, '+esc(req.query.refresh_removed)+' verwijderd, '+esc(req.query.refresh_failed)+' fouten.</div>':'')
   +'<div class="panel table-wrap"><table><thead><tr><th>Lokale order</th><th>Klant</th><th>Producten</th><th>Datum</th><th>Bedrag</th><th>WooCommerce ordernummer</th><th>WooCommerce status</th><th>Factuur</th><th>E-mail</th><th>Beheer</th></tr></thead><tbody>'
-  +rows.map(o=>'<tr><td><strong>SUPPLY-'+String(o.local_order_no||o.id)+'</strong></td><td><strong>'+esc(o.customer_name)+'</strong><small>'+esc(o.customer_email)+'</small></td><td>'+esc(o.summary||"Geen orderregels")+'</td><td>'+esc(o.created_at)+'</td><td>'+money(o.total_cents)+'</td><td>'+esc(o.wc_order_number||"Nog niet gekoppeld")+'</td><td>'+esc(o.wc_status||"—")+'</td><td>'+(o.wc_order_id&&["pending","on-hold","processing","completed","refunded"].includes(o.wc_status)?'<div class="stack"><a class="secondary" href="/admin/orders/'+o.id+'/pdf">PDF downloaden ↓</a><form method="post" action="/admin/orders/'+o.id+'/invoice/refresh"><button class="secondary">Factuur regenereren ↻</button></form></div>':'<span class="hint">Nog niet beschikbaar</span>')+'</td><td><form method="post" action="/admin/orders/'+o.id+'/resend-email" class="stack"><input type="email" name="to" value="'+esc(o.mail_recipient)+'" required aria-label="Ontvanger e-mail"><button class="secondary">Mail opnieuw sturen</button></form></td><td><a class="textlink" href="/admin/orders/'+o.id+'/products">Aanpassen →</a></td></tr>').join("")||'<tr><td colspan="10">Nog geen bestellingen.</td></tr>'
+  +rows.map(o=>'<tr><td><strong>SUPPLY-'+String(o.local_order_no||o.id)+'</strong></td><td><strong>'+esc(o.customer_name)+'</strong><small>'+esc(o.customer_email)+'</small></td><td>'+esc(o.summary||"Geen orderregels")+'</td><td>'+esc(o.created_at)+'</td><td>'+money(o.total_cents)+'</td><td>'+esc(o.wc_order_number||"Nog niet gekoppeld")+'</td><td>'+(o.wc_order_id?'<form method="post" action="/admin/orders/'+o.id+'/status" class="stack"><input type="hidden" name="return_to" value="overview"><select name="wc_status" aria-label="WooCommerce status" required><option value="" '+(!Object.prototype.hasOwnProperty.call(adminWooStatuses,o.wc_status)?'selected':'')+'>'+esc(adminWooStatuses[o.wc_status]||o.wc_status||"Kies status")+'</option>'+Object.entries(adminWooStatuses).map(([key,label])=>'<option value="'+key+'" '+(o.wc_status===key?'selected':'')+'>'+label+'</option>').join("")+'</select><button class="secondary">Status opslaan</button></form>':esc(o.wc_status||"Niet gekoppeld"))+'</td><td>'+(o.wc_order_id&&["pending","on-hold","processing","completed","refunded"].includes(o.wc_status)?'<div class="stack"><a class="secondary" href="/admin/orders/'+o.id+'/pdf">PDF downloaden ↓</a><form method="post" action="/admin/orders/'+o.id+'/invoice/refresh"><button class="secondary">Factuur regenereren ↻</button></form></div>':'<span class="hint">Nog niet beschikbaar</span>')+'</td><td><form method="post" action="/admin/orders/'+o.id+'/resend-email" class="stack"><input type="email" name="to" value="'+esc(o.mail_recipient)+'" required aria-label="Ontvanger e-mail"><button class="secondary">Mail opnieuw sturen</button></form></td><td><a class="textlink" href="/admin/orders/'+o.id+'/products">Aanpassen →</a></td></tr>').join("")||'<tr><td colspan="10">Nog geen bestellingen.</td></tr>'
   +'</tbody></table></div><p class="hint">Toont de laatste 500 lokale bestellingen.</p>';
  res.send(page(req,"Orderoverzicht",body));
 });
@@ -1194,17 +1196,18 @@ app.post("/admin/orders/:id/products/sync",requireAuth,requireAdmin,async(req,re
 const adminWooStatuses={pending:"Wacht op betaling",processing:"In behandeling", "on-hold":"In de wacht",completed:"Afgerond",cancelled:"Geannuleerd",refunded:"Terugbetaald",failed:"Mislukt"};
 app.post("/admin/orders/:id/status",requireAuth,requireAdmin,async(req,res)=>{
  const id=Number(req.params.id),status=req.body.wc_status;
+ const returnPath=req.body.return_to==="overview"?"/admin/orders":"/admin/orders/"+id+"/products";
  if(typeof status!=="string"||!Object.prototype.hasOwnProperty.call(adminWooStatuses,status))return res.status(400).send("Ongeldige WooCommerce-status.");
  if(wooOrderSyncInFlight.has(id))await wooOrderSyncInFlight.get(id);
  const order=db.prepare("SELECT wc_order_id FROM orders WHERE id=?").get(id);
  if(!order)return res.status(404).send("Bestelling niet gevonden.");
- if(!order.wc_order_id)return res.redirect("/admin/orders/"+id+"/products?status_error=1");
+ if(!order.wc_order_id)return res.redirect(returnPath+"?status_error=1");
  try{
   const result=await woo.request("orders/"+encodeURIComponent(order.wc_order_id),"PUT",{status});
   if(String(result.id)!==String(order.wc_order_id)||result.status!==status)throw new Error("WooCommerce heeft de status niet bevestigd.");
   db.prepare("UPDATE orders SET wc_status=?,payment_url=COALESCE(?,payment_url) WHERE id=?").run(result.status,result.payment_url||null,id);
-  res.redirect("/admin/orders/"+id+"/products?status_saved=1");
- }catch(error){console.error("WooCommerce status update:",error.message);res.redirect("/admin/orders/"+id+"/products?status_error=1");}
+  res.redirect(returnPath+"?status_saved=1");
+ }catch(error){console.error("WooCommerce status update:",error.message);res.redirect(returnPath+"?status_error=1");}
 });
 app.get("/admin/orders/:id/products",requireAuth,requireAdmin,async(req,res)=>{
  const id=Number(req.params.id),order=db.prepare("SELECT o.*,u.name customer_name FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id=?").get(id);if(!order)return res.status(404).send("Bestelling niet gevonden.");
