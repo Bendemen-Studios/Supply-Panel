@@ -111,6 +111,7 @@ function escapeHtml(value) {
 }
 
 // Centrale verzendlaag: iedere e-mail krijgt dezelfde huisstijl en inline header/footer.
+// De SMTP-envelope moet alle geadresseerden bevatten wanneer CC wordt gebruikt.
 function sendBrandedMail(options) {
   const html = String(options.html || "");
   const brandedHtml = /<img[^>]+cid:bendemen-mail-(?:header|footer)/i.test(html)
