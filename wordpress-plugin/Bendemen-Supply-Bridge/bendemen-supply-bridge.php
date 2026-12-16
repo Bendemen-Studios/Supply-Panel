@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Bendemen Supply Bridge
  * Description: Beveiligde interne WooCommerce-verbinding voor Bendemen Supply Panel.
- * Version: 1.0.1
+ * Version: 1.0.2
  * Author: Bendemen
  * Requires Plugins: woocommerce
  */
@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) exit;
 // Voorkom een fatale redeclare-fout wanneer de plugin per ongeluk dubbel aanwezig is.
 if (!class_exists('Bendemen_Supply_Bridge', false)) {
 final class Bendemen_Supply_Bridge {
-    const VERSION = '1.0.1';
+    const VERSION = '1.0.2';
     const OPTION = 'bendemen_supply_bridge_secret';
     const REST_NS = 'bendemen-supply/v1';
     private static $request_started = [];
@@ -75,7 +75,7 @@ final class Bendemen_Supply_Bridge {
         <?php
     }
 
-    private static function authorized($request) {
+    public static function authorized($request) {
         if (!class_exists('WooCommerce')) return new WP_Error('bendemen_wc_missing', 'WooCommerce is niet actief.', ['status' => 503]);
         $expected = (string) get_option(self::OPTION, '');
         $provided = (string) $request->get_header('x-bendemen-supply-key');
