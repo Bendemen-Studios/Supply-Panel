@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Bendemen Supply Panel SSO
  * Description: Beveiligde eenmalige login vanuit Bendemen Supply Panel naar de WooCommerce-betaalpagina.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Author: Bendemen
  */
 if (!defined('ABSPATH')) exit;
@@ -136,6 +136,11 @@ function bendemen_supply_sso_render_settings() {
 }
 
 add_action('rest_api_init', function () {
+    register_rest_route('bendemen-sso/v1', '/pay', [
+        'methods' => 'GET',
+        'callback' => 'bendemen_supply_sso_pay',
+        'permission_callback' => '__return_true',
+    ]);
     register_rest_route('bendemen-sso/v1', '/login', [
         'methods' => 'GET',
         'callback' => 'bendemen_supply_sso_login',
@@ -160,7 +165,7 @@ function bendemen_supply_sso_login(WP_REST_Request $request) {
         return new WP_Error('invalid_signature', 'Ongeldige toegangscode.', ['status' => 401]);
     }
     $claims = json_decode($payload_json, true);
-    if (!is_array($claims) || empty($claims['order_id']) || empty($claims['customer_id']) ||
+    if (!is_array($claims) || isset($claims['purpose']) || empty($claims['order_id']) || empty($claims['customer_id']) ||
         empty($claims['nonce']) || empty($claims['exp']) || (int) $claims['exp'] < time() ||
         (int) $claims['exp'] > time() + 180) {
         return new WP_Error('expired_token', 'De betaallink is verlopen. Open de bestelling opnieuw.', ['status' => 401]);
@@ -184,3 +189,67 @@ function bendemen_supply_sso_login(WP_REST_Request $request) {
     if (!$url) return new WP_Error('payment_url_missing', 'WooCommerce heeft geen betaalpagina beschikbaar.', ['status' => 409]);
     return new WP_REST_Response(null, 302, ['Location' => $url, 'Cache-Control' => 'no-store, no-cache, must-revalidate']);
 }
+
+// Payment-only SSO: never create a WordPress login for an emailed link.
+// A separate signature namespace makes these tokens invalid on /login,
+// including older versions of the plugin.
+function bendemen_supply_sso_pay(WP_REST_Request $request) {
+    $secret = bendemen_supply_sso_get_secret();
+    if (strlen($secret) < 32 || !is_ssl() || !function_exists('wc_get_order')) {
+        return new WP_Error('payment_unavailable', 'Direct betalen is niet beschikbaar.', ['status'=>503]);
+    }
+    $token = $request->get_param('token');
+    if (!is_string($token) || strlen($token) > 1024) return new WP_Error('invalid_token', 'Ongeldige betaallink.', ['status'=>401]);
+    $parts = explode('.', $token);
+    if (count($parts) !== 2 || !hash_equals(hash_hmac('sha256', 'supply-pay:' . $parts[0], $secret), $parts[1])) {
+        return new WP_Error('invalid_token', 'Ongeldige betaallink.', ['status'=>401]);
+    }
+    $claims = json_decode(base64_decode(strtr($parts[0], '-_', '+/'), true), true);
+    if (!is_array($claims) || ($claims['purpose'] ?? '') !== 'pay' ||
+        empty($claims['order_id']) || empty($claims['customer_id']) ||
+        !is_string($claims['nonce'] ?? null) || !preg_match('/^[a-f0-9]{48}$/D', $claims['nonce']) ||
+        !is_int($claims['exp'] ?? null) || $claims['exp'] < time() || $claims['exp'] > time()+180) {
+        return new WP_Error('expired_token', 'Open de betaallink opnieuw vanuit de e-mail.', ['status'=>401]);
+    }
+    $order = wc_get_order(absint($claims['order_id']));
+    if (!$order || (int)$order->get_customer_id() !== (int)$claims['customer_id'] || !$order->needs_payment()) {
+        return new WP_Error('payment_not_required', 'Deze bestelling kan niet worden betaald.', ['status'=>409]);
+    }
+    $url = $order->get_checkout_payment_url();
+    if (!$url) return new WP_Error('payment_url_missing', 'Geen betaalpagina beschikbaar.', ['status'=>409]);
+    // The short-lived cookie is scoped to the exact order, owner and current WC order key.
+    $expiry = time()+30*MINUTE_IN_SECONDS;
+    $value = $expiry . '.' . hash_hmac('sha256', 'supply-pay-cookie:' . $order->get_id() . ':' . $order->get_customer_id() . ':' . $order->get_order_key() . ':' . $expiry, $secret);
+    setcookie('bendemen_pay_' . $order->get_id(), $value, ['expires'=>$expiry,'path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Lax']);
+    return new WP_REST_Response(null, 302, ['Location'=>$url,'Cache-Control'=>'private, no-store','Referrer-Policy'=>'no-referrer']);
+}
+
+function bendemen_supply_sso_can_pay($order) {
+    if (!$order || !$order->needs_payment() || !is_ssl()) return false;
+    $key = $_GET['key'] ?? '';
+    if (!is_string($key) || !hash_equals($order->get_order_key(), wp_unslash($key))) return false;
+    $cookie = $_COOKIE['bendemen_pay_' . $order->get_id()] ?? '';
+    if (!is_string($cookie) || !preg_match('/^(\d{10})\.([a-f0-9]{64})$/D', $cookie, $parts)) return false;
+    $expiry = (int)$parts[1];
+    if ($expiry < time() || $expiry > time()+30*MINUTE_IN_SECONDS) return false;
+    $secret = bendemen_supply_sso_get_secret();
+    if (strlen($secret) < 32) return false;
+    $expected = hash_hmac('sha256', 'supply-pay-cookie:' . $order->get_id() . ':' . $order->get_customer_id() . ':' . $order->get_order_key() . ':' . $expiry, $secret);
+    return hash_equals($expected, $parts[2]);
+}
+add_filter('map_meta_cap', function ($caps, $cap, $user_id, $args) {
+    if ($cap === 'pay_for_order' && !empty($args[0]) && function_exists('wc_get_order') && bendemen_supply_sso_can_pay(wc_get_order(absint($args[0])))) {
+        return ['exist'];
+    }
+    return $caps;
+}, 99, 4);
+add_filter('woocommerce_order_email_verification_required', function ($required, $order, $context) {
+    return $context === 'order-pay' && bendemen_supply_sso_can_pay($order) ? false : $required;
+}, 99, 3);
+
+add_action('template_redirect', function () {
+    if (function_exists('is_wc_endpoint_url') && is_wc_endpoint_url('order-pay')) {
+        nocache_headers();
+        header('Referrer-Policy: no-referrer');
+    }
+});

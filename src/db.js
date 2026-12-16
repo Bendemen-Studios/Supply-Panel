@@ -209,6 +209,9 @@ addColumn("orders", "recurring_order_id", "INTEGER");
 addColumn("orders", "allow_reorder", "INTEGER NOT NULL DEFAULT 1");
 db.exec("UPDATE orders SET allow_reorder=0 WHERE recurring_order_id IS NOT NULL");
 addColumn("orders", "example_image_path", "TEXT");
+addColumn("orders", "cc_emails", "TEXT NOT NULL DEFAULT ''");
+addColumn("orders", "billing_override", "TEXT");
+addColumn("mail_logs", "cc_emails", "TEXT NOT NULL DEFAULT ''");
 db.exec(`
 CREATE TABLE IF NOT EXISTS order_fee_lines (
  id INTEGER PRIMARY KEY AUTOINCREMENT,

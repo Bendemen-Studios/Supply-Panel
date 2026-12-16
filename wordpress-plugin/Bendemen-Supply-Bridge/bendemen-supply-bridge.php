@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Bendemen Supply Bridge
  * Description: Beveiligde interne WooCommerce-verbinding voor Bendemen Supply Panel.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Author: Bendemen
  * Requires Plugins: woocommerce
  */
@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) exit;
 // Voorkom een fatale redeclare-fout wanneer de plugin per ongeluk dubbel aanwezig is.
 if (!class_exists('Bendemen_Supply_Bridge', false)) {
 final class Bendemen_Supply_Bridge {
-    const VERSION = '1.0.0';
+    const VERSION = '1.0.1';
     const OPTION = 'bendemen_supply_bridge_secret';
     const REST_NS = 'bendemen-supply/v1';
     private static $request_started = [];
@@ -279,6 +279,7 @@ final class Bendemen_Supply_Bridge {
         return [
             'id'=>$order->get_id(), 'number'=>$order->get_order_number(), 'status'=>$order->get_status(),
             'customer_id'=>$order->get_customer_id(), 'billing'=>$billing,
+            'currency'=>$order->get_currency(), 'payment_url'=>$order->get_checkout_payment_url(),
             'line_items'=>$items, 'fee_lines'=>$fees, 'total'=>$order->get_total(),
             'date_created'=>$order->get_date_created() ? $order->get_date_created()->date('c') : null,
             'date_paid'=>$order->get_date_paid() ? $order->get_date_paid()->date('c') : null,

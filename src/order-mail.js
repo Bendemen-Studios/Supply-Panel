@@ -2,6 +2,7 @@
 
 const nodemailer = require("nodemailer");
 const crypto = require("crypto");
+const {paymentToken,canPay} = require("./order-contact");
 const PDFDocument = require("pdfkit");
 const fs = require("fs");
 const path = require("path");
@@ -70,9 +71,9 @@ function makePdf(order) {
   });
 }
 
-function orderUrl(order, isTest) {
+function orderUrl(order, isTest, to, cc) {
   const base = String(process.env.PANEL_PUBLIC_URL || "").replace(/\/$/, "");
-  if (isTest || !order.user_id || !process.env.SESSION_SECRET) {
+  if (isTest || !order.user_id || !process.env.SESSION_SECRET || cc.length || !order.account_email || String(to).toLowerCase() !== String(order.account_email).toLowerCase()) {
     return isTest ? base + "/orders" : base + "/orders/" + encodeURIComponent(order.id);
   }
   const claims = {
@@ -86,6 +87,16 @@ function orderUrl(order, isTest) {
   return base + "/email-login?token=" + encodeURIComponent(encoded + "." + signature);
 }
 
+function directPayUrl(order, isTest) {
+  const base = String(process.env.PANEL_PUBLIC_URL || "").replace(/\/$/, "");
+  const sso = String(process.env.WC_SSO_URL || "");
+  if (isTest || !canPay(order) || !order.wc_customer_id || !base.startsWith("https://") || !sso.startsWith("https://") || String(process.env.WC_SSO_SECRET || "").length < 32 || String(process.env.SESSION_SECRET || "").length < 32) return "";
+  return base + "/email-pay?token=" + encodeURIComponent(paymentToken(order,process.env.SESSION_SECRET));
+}
+function actionButtons(url,payUrl) {
+  const button = (href,label,color) => '<a href="' + escapeHtml(href) + '" style="display:inline-block;margin:4px;padding:12px 18px;background:'+color+';color:#ffffff;text-decoration:none;border-radius:5px;font-weight:bold;">'+label+'</a>';
+  return '<p style="margin:22px 0;text-align:center;">'+button(url,"Bekijk bestelling","#20242a")+(payUrl?button(payUrl,"Betaal direct","#285a38"):"")+'</p>';
+}
 function emailLayout(content, includeImages = true) {
   return `<!doctype html>
 <html lang="nl">
@@ -121,8 +132,8 @@ function sendBrandedMail(options) {
   const imageCids = new Set(existingAttachments.map(item => item && item.cid).filter(Boolean));
   const brandImages = imageAttachments().filter(item => !imageCids.has(item.cid));
   const text = String(options.text || "").trim();
-  const brandedText = text + (text ? "\\n\\n" : "") +
-    "Met vriendelijke groet,\\nTeam Bendemen\\nBendemen Studios\\ninfo@bendemen.nl";
+  const brandedText = text + (text ? "\n\n" : "") +
+    "Met vriendelijke groet,\nTeam Bendemen\nBendemen Studios\ninfo@bendemen.nl";
   return transporter().sendMail({
     ...options,
     text: brandedText,
@@ -139,8 +150,9 @@ function mailHeaders() {
   return REPLY_TO ? { replyTo: REPLY_TO } : {};
 }
 
-async function sendAutomatedOrderEmail({ to, order, isTest = false, invoiceAttachment = null }) {
-  const url = orderUrl(order, isTest);
+async function sendAutomatedOrderEmail({ to, cc = [], order, isTest = false, invoiceAttachment = null }) {
+  const url = orderUrl(order, isTest, to, cc);
+  const payUrl = directPayUrl(order,isTest);
   const attachments = [...imageAttachments(), ...(invoiceAttachment ? [invoiceAttachment] : [])];
   const number = order.number || order.id;
   const total = order.total
@@ -166,6 +178,7 @@ async function sendAutomatedOrderEmail({ to, order, isTest = false, invoiceAttac
     "",
     "Bekijk uw bestelling en betaal veilig via deze link:",
     url,
+    payUrl ? "Betaal direct: " + payUrl : "",
     "",
     paymentLine,
     "",
@@ -180,7 +193,7 @@ async function sendAutomatedOrderEmail({ to, order, isTest = false, invoiceAttac
     (total ? '<p>Het factuurbedrag bedraagt <strong>' + escapeHtml(total) + '</strong>.</p>' : '') +
     (items.length ? '<p><strong>Overzicht van uw bestelling:</strong></p><ul>' + items.map(item => '<li>' + escapeHtml(item.name) + ' × ' + escapeHtml(item.quantity) + '</li>').join('') + '</ul>' : '') +
     '<p>Via uw persoonlijke bestelomgeving kunt u de bestelling bekijken, de factuurgegevens controleren en de betaling veilig afronden.</p>' +
-    '<p style="margin:26px 0;text-align:center;"><a href="' + escapeHtml(url) + '" style="display:inline-block;padding:14px 26px;background:#20242a;color:#ffffff;text-decoration:none;border-radius:5px;font-weight:bold;">Bekijk en betaal uw factuur</a></p>' +
+    actionButtons(url,payUrl) +
     '<p style="font-size:13px;color:#555555;">Werkt de knop niet? Kopieer dan deze link en open deze in uw browser:<br><a href="' + escapeHtml(url) + '">' + escapeHtml(url) + '</a></p>' +
     '<p><strong>Betalingstermijn</strong><br>' + paymentLine + '</p>' +
     '<p>Na het openen van uw persoonlijke bestelpagina kunt u de beschikbare betaalmethode kiezen. Bewaar deze e-mail voor uw administratie.</p>' +
@@ -190,8 +203,8 @@ async function sendAutomatedOrderEmail({ to, order, isTest = false, invoiceAttac
   return sendBrandedMail({
     from: sender("Factuur klaar om te betalen | Bendemen"),
     ...mailHeaders(),
-    to,
-    envelope: { from: FROM_ADDRESS, to: [to] },
+    to, cc,
+    envelope: { from: FROM_ADDRESS, to: [to,...cc] },
     headers: { "X-Mailer": "Bendemen Supply Panel" },
     subject: `Uw factuur staat klaar – bestelling #${number}${isTest ? " (test)" : ""}`,
     text,
@@ -200,8 +213,9 @@ async function sendAutomatedOrderEmail({ to, order, isTest = false, invoiceAttac
   });
 }
 
-async function sendScheduledOrderReminder({ to, order, daysBefore, orderDate, isTest = false, invoiceAttachment = null }) {
-  const url = orderUrl(order, isTest);
+async function sendScheduledOrderReminder({ to, cc = [], order, daysBefore, orderDate, isTest = false, invoiceAttachment = null }) {
+  const url = orderUrl(order, isTest, to, cc);
+  const payUrl = directPayUrl(order,isTest);
   const date = new Intl.DateTimeFormat("nl-NL", {
     dateStyle: "long",
     timeZone: process.env.BUSINESS_TIME_ZONE || "Europe/Amsterdam"
@@ -209,17 +223,17 @@ async function sendScheduledOrderReminder({ to, order, daysBefore, orderDate, is
   const subject = daysBefore === 7
     ? "Herinnering: je bestelling staat over 7 dagen gepland"
     : "Laatste herinnering: je bestelling staat over 3 dagen gepland";
-  const text = `Je geplande bestelling staat gepland op ${date}. Bekijk de bestelling in het Bendemen Supply Panel: ${url}`;
+  const text = `Je geplande bestelling staat gepland op ${date}. Bekijk de bestelling in het Bendemen Supply Panel: ${url}` + (payUrl ? "\nBetaal direct: " + payUrl : "");
   return sendBrandedMail({
     from: sender(`${daysBefore} dagen nog om te betalen | Bendemen Supply Panel`),
     ...mailHeaders(),
-    to,
-    envelope: { from: FROM_ADDRESS, to: [to] },
+    to, cc,
+    envelope: { from: FROM_ADDRESS, to: [to,...cc] },
     headers: { "X-Mailer": "Bendemen Supply Panel" },
     subject: subject + (isTest ? " (test)" : ""),
     text,
     attachments: [...imageAttachments(), ...(invoiceAttachment ? [invoiceAttachment] : [])],
-    html: emailLayout(`<p>Dit is een herinnering voor je geplande bestelling.</p><p>De bestelling staat gepland op <strong>${date}</strong> (over ${daysBefore} dagen).</p><p><a href="${url}" style="display:inline-block;padding:12px 18px;background:#20242a;color:#ffffff;text-decoration:none;border-radius:4px;">Bekijk je bestelling in het Bendemen Supply Panel</a></p><p>Heb je vragen? Neem dan contact met ons op.</p>`)
+    html: emailLayout(`<p>Dit is een herinnering voor je geplande bestelling.</p><p>De bestelling staat gepland op <strong>${date}</strong> (over ${daysBefore} dagen).</p>${actionButtons(url,payUrl)}<p>Heb je vragen? Neem dan contact met ons op.</p>`)
   });
 }
 

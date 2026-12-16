@@ -1,3 +1,4 @@
+const { billingForOrder } = require("./order-contact");
 const axios=require("axios");
 const crypto=require("crypto");
 const http=require("http");
@@ -76,7 +77,7 @@ async function createWooOrder(order,items,fees=[]){
  const fee_lines=fees.map(fee=>({name:fee.name,tax_status:"none",total:(fee.amount_cents/100).toFixed(2)}));
  return request("orders","POST",{
   status:"pending",set_paid:false,customer_id:order.wc_customer_id?Number(order.wc_customer_id):0,
-  billing:{email:order.customer_email,first_name:order.billing_first_name||"",last_name:order.billing_last_name||"",company:order.billing_company||"",address_1:order.billing_address_1||"",address_2:order.billing_address_2||"",postcode:order.billing_postcode||"",city:order.billing_city||"",state:order.billing_state||"",country:order.billing_country||"NL",phone:order.billing_phone||""},
+  billing:billingForOrder(order),
   line_items,fee_lines,
   meta_data:[{key:"_bendemen_supply_panel_order",value:"1"},{key:"_bendemen_local_order_id",value:String(order.id)},{key:"_wcpdf_invoice_notes",value:String(order.notes||"")}]
  });
@@ -99,6 +100,9 @@ async function updateWooOrder(wcOrderId,items,fees=[]){
  for(const line of oldItems)if(!usedItemIds.has(line.id))line_items.push({id:line.id,quantity:0});
  for(const line of oldFees)if(!usedFeeIds.has(line.id))fee_lines.push({id:line.id,delete:true});
  return request(`orders/${encodeURIComponent(wcOrderId)}`,"PUT",{line_items,fee_lines});
+}
+async function updateWooOrderBilling(wcOrderId,billing){
+ return request(`orders/${encodeURIComponent(wcOrderId)}`,"PUT",{billing});
 }
 async function updateWooOrderNote(wcOrderId,notes){
  return request(`orders/${encodeURIComponent(wcOrderId)}`,"PUT",{meta_data:[{key:"_wcpdf_invoice_notes",value:String(notes||"")}]});
@@ -131,4 +135,4 @@ async function getInvoicePdf(wcOrderId){
  return pdf;
 }
 async function getOrder(wcOrderId){return request(`orders/${encodeURIComponent(wcOrderId)}`);}
-module.exports={request,getOrder,listProducts,searchCustomers,getCustomer,updateWooCustomerBilling,createExpenseOrder,createWooOrder,updateWooOrder,updateWooOrderNote,createWooSubscription,refreshWooOrder,getInvoicePdf,refreshInvoicePdf,isWooProductId,buildWooLineItem,normalizeLineMeta};
+module.exports={request,getOrder,listProducts,searchCustomers,getCustomer,updateWooCustomerBilling,createExpenseOrder,createWooOrder,updateWooOrder,updateWooOrderNote,updateWooOrderBilling,createWooSubscription,refreshWooOrder,getInvoicePdf,refreshInvoicePdf,isWooProductId,buildWooLineItem,normalizeLineMeta};
